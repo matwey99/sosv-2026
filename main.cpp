@@ -5,6 +5,23 @@
 #include <iostream>
 #include <stdexcept>
 
+enum class menuCommand : int {
+    exit = 0,
+    createFile = 1,
+    viewEvents = 2,
+    addEvent = 3,
+    editEvent = 4,
+    deleteEvent = 5,
+    findByIp = 6,
+    sortEvents = 7,
+    filterEvents = 8,
+    buildSecondFile = 9,
+    viewSecondFile = 10,
+    respondToIncident = 11,
+    importPcap = 12,
+    captureLive = 13
+};
+
 static void printBanner() {
     std::cout << "==============================================================\n";
     std::cout << "   СИСТЕМА ОБНАРУЖЕНИЯ СЕТЕВЫХ ВТОРЖЕНИЙ\n";
@@ -43,22 +60,23 @@ int main() {
         while (true) {
             printMenu();
             const int cmd = inputIntInRange("Команда: ", 0, 13);
+            const menuCommand command = static_cast<menuCommand>(cmd);
             try {
-                switch (cmd) {
-                    case 1:  opCreateFile(); break;
-                    case 2:  opViewEvents(); break;
-                    case 3:  opAddEvent(); break;
-                    case 4:  opEditEvent(); break;
-                    case 5:  opDeleteEvent(); break;
-                    case 6:  opFindByIp(); break;
-                    case 7:  opSortEvents(); break;
-                    case 8:  opFilterEvents(); break;
-                    case 9:  opBuildSecondFile(); break;
-                    case 10: opViewSecondFile(); break;
-                    case 11: opRespondToIncident(); break;
-                    case 12: opImportPcap(); break;
-                    case 13: opCaptureLive(); break;
-                    case 0:
+                switch (command) {
+                    case menuCommand::createFile: opCreateFile(); break;
+                    case menuCommand::viewEvents: opViewEvents(); break;
+                    case menuCommand::addEvent: opAddEvent(); break;
+                    case menuCommand::editEvent: opEditEvent(); break;
+                    case menuCommand::deleteEvent: opDeleteEvent(); break;
+                    case menuCommand::findByIp: opFindByIp(); break;
+                    case menuCommand::sortEvents: opSortEvents(); break;
+                    case menuCommand::filterEvents: opFilterEvents(); break;
+                    case menuCommand::buildSecondFile: opBuildSecondFile(); break;
+                    case menuCommand::viewSecondFile: opViewSecondFile(); break;
+                    case menuCommand::respondToIncident: opRespondToIncident(); break;
+                    case menuCommand::importPcap: opImportPcap(); break;
+                    case menuCommand::captureLive: opCaptureLive(); break;
+                    case menuCommand::exit:
                         std::cout << "\nФайлы закрыты. Работа завершена.\n";
                         return 0;
                 }
