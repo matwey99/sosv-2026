@@ -9,6 +9,7 @@ class EventModel;
 class QSortFilterProxyModel;
 class QTableView;
 class QLineEdit;
+class QLabel;
 class QAction;
 class QCloseEvent;
 
@@ -32,6 +33,12 @@ private slots:
     void importPcapFile(const QString& path);
     void captureLiveDialog();
     void captureFromInterface(const QString& iface, int seconds);
+    void showRulesDialog();
+    void openAlertsPcap();
+    void exportCsvDialog();
+    void exportBlockRulesDialog();
+    void showSummary();
+    void showAbout();
 
 private:
     bool selectedId(int& id);
@@ -43,6 +50,7 @@ private:
     QSortFilterProxyModel* proxy_;
     QTableView* table_;
     QLineEdit* search_;
+    QLabel* sensorLabel_;
 
     QAction* actCreate_;
     QAction* actAdd_;
@@ -54,6 +62,13 @@ private:
     QAction* actReset_;
     QAction* actImport_;
     QAction* actCapture_;
+    QAction* actRules_;
+    QAction* actAlerts_;
+    QAction* actExportCsv_;
+    QAction* actExportBlocks_;
+    QAction* actSummary_;
+    QAction* actAbout_;
+    QAction* actQuit_;
     QPointer<CaptureWindow> captureWin_;
 
     bool viewCritical_ = false;

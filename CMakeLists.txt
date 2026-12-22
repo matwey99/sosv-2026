@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 project(sosv2026 LANGUAGES CXX)
 
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -24,7 +27,6 @@ endif()
 
 find_package(Qt6 COMPONENTS Widgets QUIET)
 if(Qt6_FOUND)
-    set(CMAKE_AUTOMOC ON)
     add_executable(ids_gui
         gui/main.cpp
         gui/LoginDialog.cpp
@@ -32,6 +34,8 @@ if(Qt6_FOUND)
         gui/CaptureWindow.cpp
         gui/EventDialog.cpp
         gui/EventModel.cpp
+        gui/RulesDialog.cpp
+        resources.qrc
         ${CORE_SRC})
     target_include_directories(ids_gui PRIVATE ${CMAKE_SOURCE_DIR})
     target_link_libraries(ids_gui PRIVATE Qt6::Widgets)
@@ -47,6 +51,8 @@ if(Qt6_FOUND)
         gui/CaptureWindow.cpp
         gui/EventDialog.cpp
         gui/EventModel.cpp
+        gui/RulesDialog.cpp
+        resources.qrc
         ${CORE_SRC})
     target_include_directories(gui_smoke PRIVATE ${CMAKE_SOURCE_DIR})
     target_link_libraries(gui_smoke PRIVATE Qt6::Widgets)

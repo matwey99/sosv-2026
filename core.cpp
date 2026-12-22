@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 
 namespace core {
@@ -230,6 +232,106 @@ RespondResult respondToIp(const char* path, const char* ip) {
         }
     }
     return res;
+}
+
+std::vector<std::string> blockedIps(const char* path) {
+    std::set<std::string> unique;
+    std::ifstream f;
+    if (!openRead(path, f)) return {};
+    SecurityEvent ev;
+    while (readOne(f, ev)) {
+        if (ev.status == 2) unique.insert(ev.srcIp);
+    }
+    return std::vector<std::string>(unique.begin(), unique.end());
+}
+
+static std::string csvField(const std::string& s) {
+    if (s.find_first_of(";\"\r\n") == std::string::npos) return s;
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += "\"\"";
+        else out += c;
+    }
+    out += "\"";
+    return out;
+}
+
+bool exportCsv(const char* path, const std::string& outPath, std::string& err) {
+    err.clear();
+    std::ifstream in;
+    if (!openRead(path, in)) {
+        err = "не удалось открыть файл журнала";
+        return false;
+    }
+    std::ofstream out(outPath, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (!out) {
+        err = "не удалось открыть файл CSV для записи";
+        return false;
+    }
+    out.write("\xEF\xBB\xBF", 3);
+    out << "№;Дата и время;IP-адрес;Тип угрозы;Критичность;Статус;Описание\r\n";
+    SecurityEvent ev;
+    while (readOne(in, ev)) {
+        const std::string type = (ev.threatType >= 1 && ev.threatType <= 5)
+                                     ? THREAT_NAMES[ev.threatType] : "";
+        const std::string status = (ev.status >= 0 && ev.status <= 2)
+                                       ? STATUS_NAMES[ev.status] : "";
+        out << ev.id << ';'
+            << dateTimeToString(ev.dateTime) << ';'
+            << csvField(ev.srcIp) << ';'
+            << csvField(type) << ';'
+            << ev.severity << ';'
+            << csvField(status) << ';'
+            << csvField(ev.description) << "\r\n";
+    }
+    if (!out) {
+        err = "ошибка записи CSV";
+        return false;
+    }
+    return true;
+}
+
+bool exportBlockRules(const char* path, const std::string& format,
+                      const std::string& outPath, std::string& err) {
+    err.clear();
+    const std::vector<std::string> ips = blockedIps(path);
+    std::ofstream out(outPath, std::ios::out | std::ios::trunc);
+    if (!out) {
+        err = "не удалось открыть файл для записи правил";
+        return false;
+    }
+    if (format == "nft") {
+        out << "table inet sosv {\n"
+            << "    set blocked {\n"
+            << "        type ipv4_addr\n"
+            << "        elements = { ";
+        for (std::size_t i = 0; i < ips.size(); ++i) {
+            if (i) out << ", ";
+            out << ips[i];
+        }
+        out << " }\n"
+            << "    }\n"
+            << "}\n";
+    } else if (format == "pf") {
+        out << "table <sosv_block> persist { ";
+        for (std::size_t i = 0; i < ips.size(); ++i) {
+            if (i) out << ", ";
+            out << ips[i];
+        }
+        out << " }\n"
+            << "block drop quick from <sosv_block> to any\n";
+    } else if (format == "iptables") {
+        for (const std::string& ip : ips)
+            out << "iptables -A INPUT -s " << ip << " -j DROP\n";
+    } else {
+        err = "неизвестный формат правил блокировки";
+        return false;
+    }
+    if (!out) {
+        err = "ошибка записи правил блокировки";
+        return false;
+    }
+    return true;
 }
 
 }

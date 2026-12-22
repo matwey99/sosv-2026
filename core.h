@@ -52,4 +52,11 @@ struct RespondResult {
 
 RespondResult respondToIp(const char* path, const char* ip);
 
+std::vector<std::string> blockedIps(const char* path);
+
+bool exportCsv(const char* path, const std::string& outPath, std::string& err);
+
+bool exportBlockRules(const char* path, const std::string& format,
+                      const std::string& outPath, std::string& err);
+
 }

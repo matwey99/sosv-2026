@@ -1,39 +1,56 @@
 #include "MainWindow.h"
 #include "EventDialog.h"
 #include "EventModel.h"
+#include "RulesDialog.h"
 #include "../auth.h"
 #include "../fileio.h"
 #include "../sensor.h"
 #include "../util.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateEdit>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QFileDialog>
 #include <QHeaderView>
+#include <QIcon>
 #include <QInputDialog>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QShortcut>
 #include <QSortFilterProxyModel>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTableView>
+#include <QTextEdit>
 #include <QToolBar>
+#include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <map>
 #include <stdexcept>
+#include <utility>
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("СОСВ-2026 — журнал событий сетевой безопасности"));
+    setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     resize(1020, 560);
     setUnifiedTitleAndToolBarOnMac(true);
 
@@ -87,10 +104,54 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     auto* spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
-    bar->addAction(QStringLiteral("Выход"), this, &QWidget::close);
+    actQuit_ = bar->addAction(QStringLiteral("Выход"), this, &QWidget::close);
+
+    actExportCsv_ = new QAction(QStringLiteral("Экспорт CSV…"), this);
+    connect(actExportCsv_, &QAction::triggered, this, &MainWindow::exportCsvDialog);
+    actRules_ = new QAction(QStringLiteral("Правила сенсора…"), this);
+    connect(actRules_, &QAction::triggered, this, &MainWindow::showRulesDialog);
+    actAlerts_ = new QAction(QStringLiteral("Открыть alerts.pcap в Wireshark"), this);
+    connect(actAlerts_, &QAction::triggered, this, &MainWindow::openAlertsPcap);
+    actExportBlocks_ = new QAction(QStringLiteral("Экспорт правил блокировки…"), this);
+    connect(actExportBlocks_, &QAction::triggered, this, &MainWindow::exportBlockRulesDialog);
+    actSummary_ = new QAction(QStringLiteral("Сводка по журналу"), this);
+    connect(actSummary_, &QAction::triggered, this, &MainWindow::showSummary);
+    actAbout_ = new QAction(QStringLiteral("О программе"), this);
+    connect(actAbout_, &QAction::triggered, this, &MainWindow::showAbout);
+
+    QMenu* fileMenu = menuBar()->addMenu(QStringLiteral("Журнал"));
+    fileMenu->addAction(actCreate_);
+    fileMenu->addAction(actImport_);
+    fileMenu->addAction(actExportCsv_);
+    fileMenu->addSeparator();
+    fileMenu->addAction(actQuit_);
+
+    QMenu* sensorMenu = menuBar()->addMenu(QStringLiteral("Сенсор"));
+    sensorMenu->addAction(actCapture_);
+    sensorMenu->addAction(actRules_);
+    sensorMenu->addSeparator();
+    sensorMenu->addAction(actAlerts_);
+
+    QMenu* toolsMenu = menuBar()->addMenu(QStringLiteral("Сервис"));
+    toolsMenu->addAction(actSummary_);
+    toolsMenu->addAction(actExportBlocks_);
+
+    QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("Справка"));
+    helpMenu->addAction(actAbout_);
+
+    actImport_->setShortcut(QKeySequence::Open);
+    actReset_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
+    actQuit_->setShortcut(QKeySequence::Quit);
+    auto* findShortcut = new QShortcut(QKeySequence::Find, this);
+    connect(findShortcut, &QShortcut::activated, this, [this]() {
+        search_->setFocus();
+        search_->selectAll();
+    });
 
     connect(table_, &QTableView::doubleClicked, this, &MainWindow::editEvent);
 
+    sensorLabel_ = new QLabel(QStringLiteral("Сенсор: не активен"), this);
+    statusBar()->addPermanentWidget(sensorLabel_);
     statusBar()->showMessage(QStringLiteral("Загрузка журнала…"));
     reload();
 }
@@ -142,7 +203,11 @@ void MainWindow::updateStatus() {
     QString text = viewCritical_
         ? QStringLiteral("Второй файл critical.bin (критические инциденты)")
         : QStringLiteral("Журнал events.bin");
-    text += QStringLiteral(" · записей: %1").arg(model_->rowCount());
+    long blocked = 0;
+    for (const SecurityEvent& ev : model_->events())
+        if (ev.status == 2) ++blocked;
+    text += QStringLiteral(" · записей: %1 · заблокировано: %2")
+                .arg(model_->rowCount()).arg(blocked);
     if (filterActive_ && !viewCritical_)
         text += QStringLiteral(" · фильтр: %1").arg(filterDescription());
     const QString pattern = proxy_->filterRegularExpression().pattern();
@@ -160,6 +225,9 @@ void MainWindow::updateActions() {
     actRespond_->setEnabled(fileOk_);
     actCritical_->setEnabled(fileOk_ || viewCritical_);
     actReset_->setEnabled(filterActive_ || !proxy_->filterRegularExpression().pattern().isEmpty());
+    actExportCsv_->setEnabled(fileOk_);
+    actExportBlocks_->setEnabled(fileOk_);
+    actSummary_->setEnabled(fileOk_);
     search_->setEnabled(fileOk_);
 }
 
@@ -593,6 +661,8 @@ void MainWindow::importPcapFile(const QString& path) {
     viewCritical_ = false;
     actCritical_->setChecked(false);
     reload();
+    sensorLabel_->setText(QStringLiteral("Сенсор: не активен · PCAP: %1 пакетов · %2 событий")
+                              .arg(res.packets).arg(res.events));
     QMessageBox::information(this, QStringLiteral("Импорт PCAP"),
                              sensorSummaryText(res, QStringLiteral("PCAP обработан.")));
 }
@@ -646,13 +716,21 @@ void MainWindow::captureFromInterface(const QString& iface, int seconds) {
                                  .arg(iface).arg(seconds));
     sensor::Summary res;
     std::string err;
+    long seenPackets = 0;
+    sensorLabel_->setText(QStringLiteral("Сенсор: %1 · 0 пакетов · 0 событий").arg(iface));
     const bool captured = sensor::captureLive(
         iface.toStdString(), seconds, EVENTS_FILE, res, err,
         [win]() {
             QCoreApplication::processEvents();
             return !win->stopRequested();
         },
-        [win](const sensor::PacketRecord& rec) { win->addPacket(rec); });
+        [this, win, iface, &res, &seenPackets](const sensor::PacketRecord& rec) {
+            win->addPacket(rec);
+            ++seenPackets;
+            if (seenPackets % 25 == 1)
+                sensorLabel_->setText(QStringLiteral("Сенсор: %1 · %2 пакетов · %3 событий")
+                                          .arg(iface).arg(seenPackets).arg(res.events));
+        });
     QCoreApplication::processEvents();
     setEnabled(true);
     if (captured) {
@@ -664,10 +742,177 @@ void MainWindow::captureFromInterface(const QString& iface, int seconds) {
         ? QString()
         : QStringLiteral("Ошибка захвата: ") + QString::fromUtf8(err.c_str());
     win->finishCapture(res, error);
+    sensorLabel_->setText(QStringLiteral("Сенсор: не активен · %1: %2 пакетов · %3 событий")
+                              .arg(iface).arg(res.packets).arg(res.events));
     statusBar()->showMessage(captured
         ? QStringLiteral("Захват завершён. Пакетов: %1. Событий: %2.")
               .arg(res.packets).arg(res.events)
         : QStringLiteral("Ошибка захвата."));
+}
+
+void MainWindow::showRulesDialog() {
+    RulesDialog dlg(this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    reload();
+    statusBar()->showMessage(QStringLiteral("Правила сенсора сохранены в rules.ini."), 4000);
+}
+
+void MainWindow::openAlertsPcap() {
+    const QString path = QFileInfo(QStringLiteral("alerts.pcap")).absoluteFilePath();
+    if (!QFileInfo::exists(path)) {
+        QMessageBox::information(
+            this, QStringLiteral("alerts.pcap"),
+            QStringLiteral("Файл alerts.pcap ещё не создан. Импортируйте PCAP или выполните захват, "
+                           "чтобы сработало хотя бы одно правило."));
+        return;
+    }
+#if defined(Q_OS_MACOS)
+    bool started = QProcess::startDetached(QStringLiteral("open"),
+                                           { QStringLiteral("-a"), QStringLiteral("Wireshark"), path });
+#else
+    bool started = QProcess::startDetached(QStringLiteral("wireshark"), { path });
+#endif
+    if (!started)
+        started = QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    if (!started)
+        QMessageBox::warning(this, QStringLiteral("alerts.pcap"),
+                             QStringLiteral("Не удалось открыть файл: ") + path);
+}
+
+void MainWindow::exportCsvDialog() {
+    const QString path = QFileDialog::getSaveFileName(
+        this, QStringLiteral("Экспорт журнала в CSV"), QStringLiteral("events.csv"),
+        QStringLiteral("CSV-файлы (*.csv);;Все файлы (*)"));
+    if (path.isEmpty()) return;
+    std::string err;
+    if (!core::exportCsv(EVENTS_FILE, path.toStdString(), err)) {
+        QMessageBox::warning(this, QStringLiteral("Экспорт CSV"),
+                             QStringLiteral("Ошибка экспорта: ") + QString::fromUtf8(err.c_str()));
+        return;
+    }
+    QMessageBox::information(this, QStringLiteral("Экспорт CSV"),
+                             QStringLiteral("Журнал экспортирован в CSV:\n") + path);
+}
+
+void MainWindow::exportBlockRulesDialog() {
+    const std::vector<std::string> ips = core::blockedIps(EVENTS_FILE);
+    if (ips.empty()) {
+        QMessageBox::information(
+            this, QStringLiteral("Экспорт правил блокировки"),
+            QStringLiteral("В журнале нет записей со статусом «заблокировано». "
+                           "Сначала выполните реагирование на инцидент."));
+        return;
+    }
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Экспорт правил блокировки"));
+    auto* format = new QComboBox(&dlg);
+    format->addItems({ QStringLiteral("nftables (nft)"), QStringLiteral("pf (macOS)"),
+                       QStringLiteral("iptables") });
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto* root = new QVBoxLayout(&dlg);
+    root->addWidget(new QLabel(QStringLiteral("Заблокированных адресов: %1").arg(ips.size()), &dlg));
+    root->addWidget(new QLabel(QStringLiteral("Формат правил:"), &dlg));
+    root->addWidget(format);
+    root->addWidget(buttons);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    QString fmt;
+    QString suggested;
+    if (format->currentIndex() == 1) { fmt = QStringLiteral("pf"); suggested = QStringLiteral("sosv_block.pf"); }
+    else if (format->currentIndex() == 2) { fmt = QStringLiteral("iptables"); suggested = QStringLiteral("sosv_block.sh"); }
+    else { fmt = QStringLiteral("nft"); suggested = QStringLiteral("sosv_block.nft"); }
+
+    const QString path = QFileDialog::getSaveFileName(
+        this, QStringLiteral("Сохранить правила блокировки"), suggested,
+        QStringLiteral("Все файлы (*)"));
+    if (path.isEmpty()) return;
+    std::string err;
+    if (!core::exportBlockRules(EVENTS_FILE, fmt.toStdString(), path.toStdString(), err)) {
+        QMessageBox::warning(this, QStringLiteral("Экспорт правил блокировки"),
+                             QStringLiteral("Ошибка экспорта: ") + QString::fromUtf8(err.c_str()));
+        return;
+    }
+    QString apply;
+    if (fmt == QStringLiteral("nft"))
+        apply = QStringLiteral("sudo nft -f \"%1\"").arg(path);
+    else if (fmt == QStringLiteral("pf"))
+        apply = QStringLiteral("sudo pfctl -f \"%1\"").arg(path);
+    else
+        apply = QStringLiteral("sudo sh \"%1\"").arg(path);
+    QMessageBox::information(
+        this, QStringLiteral("Экспорт правил блокировки"),
+        QStringLiteral("Сохранено адресов: %1\nФайл: %2\n\nКоманда применения:\n%3")
+            .arg(ips.size()).arg(path).arg(apply));
+}
+
+void MainWindow::showSummary() {
+    std::vector<SecurityEvent> events;
+    std::string err;
+    if (!core::loadEvents(EVENTS_FILE, events, err)) {
+        QMessageBox::warning(this, QStringLiteral("Сводка по журналу"),
+                             QStringLiteral("Не удалось загрузить журнал: ") + QString::fromUtf8(err.c_str()));
+        return;
+    }
+    int byType[6] = {};
+    int bySeverity[6] = {};
+    int byStatus[3] = {};
+    std::map<std::string, int> byIp;
+    for (const SecurityEvent& ev : events) {
+        if (ev.threatType >= 1 && ev.threatType <= 5) ++byType[ev.threatType];
+        if (ev.severity >= 1 && ev.severity <= 5) ++bySeverity[ev.severity];
+        if (ev.status >= 0 && ev.status <= 2) ++byStatus[ev.status];
+        ++byIp[ev.srcIp];
+    }
+    QString text = QStringLiteral("Файл events.bin\nВсего записей: %1\n\nПо типам угроз:\n").arg(events.size());
+    for (int i = 1; i <= 5; ++i)
+        text += QStringLiteral("  %1: %2\n").arg(QString::fromUtf8(THREAT_NAMES[i])).arg(byType[i]);
+    text += QStringLiteral("\nПо критичности:\n");
+    for (int i = 1; i <= 5; ++i)
+        text += QStringLiteral("  %1: %2\n").arg(i).arg(bySeverity[i]);
+    text += QStringLiteral("\nПо статусам:\n");
+    for (int i = 0; i <= 2; ++i)
+        text += QStringLiteral("  %1: %2\n").arg(QString::fromUtf8(STATUS_NAMES[i])).arg(byStatus[i]);
+    std::vector<std::pair<std::string, int>> ips(byIp.begin(), byIp.end());
+    std::sort(ips.begin(), ips.end(), [](const auto& a, const auto& b) {
+        if (a.second != b.second) return a.second > b.second;
+        return a.first < b.first;
+    });
+    text += QStringLiteral("\nТоп-5 источников:\n");
+    const int top = std::min<int>(5, static_cast<int>(ips.size()));
+    for (int i = 0; i < top; ++i)
+        text += QStringLiteral("  %1 — %2\n").arg(QString::fromStdString(ips[static_cast<std::size_t>(i)].first))
+                    .arg(ips[static_cast<std::size_t>(i)].second);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Сводка по журналу"));
+    dlg.resize(480, 460);
+    auto* view = new QTextEdit(&dlg);
+    view->setReadOnly(true);
+    view->setPlainText(text);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    auto* root = new QVBoxLayout(&dlg);
+    root->addWidget(view);
+    root->addWidget(buttons);
+    dlg.exec();
+}
+
+void MainWindow::showAbout() {
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("О программе"));
+    box.setIconPixmap(QIcon(QStringLiteral(":/icon.png")).pixmap(64, 64));
+    box.setTextFormat(Qt::RichText);
+    box.setText(QStringLiteral(
+        "<h3>СОСВ-2026 — версия 1.0</h3>"
+        "<p>Система обнаружения сетевых вторжений и автоматизированного реагирования на угрозы.</p>"
+        "<p>Назначение: пассивный мониторинг локального сегмента, разбор PCAP и live-трафика, "
+        "журнал инцидентов, доказательства в alerts.pcap и подготовка правил блокировки.</p>"
+        "<p>Технологии: C++17, Qt 6 Widgets, libpcap, GNU Make / CMake.</p>"
+        "<p>Учебный проект НГТУ, кафедра «Защита информации».</p>"));
+    box.exec();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

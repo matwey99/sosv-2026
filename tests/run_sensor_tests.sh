@@ -211,6 +211,40 @@ EOF
 T="$(run_in "$WORK/missing")"
 assert_contains К13 "нет файла: ошибка PCAP" "$T" "Ошибка PCAP:"
 
+echo "== Сценарий J: правила rules.ini (порог сканирования 5) =="
+prep rules_scan
+printf 'port_scan_ports=5\n' > "$WORK/rules_scan/rules.ini"
+cat > "$WORK/rules_scan/input.txt" <<EOF
+operator
+Ids2026!
+12
+$PCAPS/scan.pcap
+
+0
+EOF
+T="$(run_in "$WORK/rules_scan")"
+assert_contains К13 "rules: порог сканирования из rules.ini" "$T" "SYN-сканирование: 5 портов"
+assert_contains К13 "rules: запись о сканировании" "$T" "сканирование портов: 10.0.0.5, критичность 3"
+
+echo "== Сценарий K: demo_attack.pcap, DNS/SNI/Host и alerts.pcap =="
+prep demo_attack
+printf 'c2_domains=update.bad-c2.example\n' > "$WORK/demo_attack/rules.ini"
+cat > "$WORK/demo_attack/input.txt" <<EOF
+operator
+Ids2026!
+12
+$PCAPS/demo_attack.pcap
+
+0
+EOF
+T="$(run_in "$WORK/demo_attack")"
+assert_contains К13 "demo: итог обработки" "$T" "PCAP обработан. Пакетов: 205. Событий: 9. Добавлено в журнал: 9."
+assert_contains К13 "demo: C2-домен по DNS" "$T" "вредоносное ПО: 10.0.0.88, критичность 5 — Обращение к C2-домену: update.bad-c2.example"
+assert_contains К13 "demo: C2-домен по TLS SNI" "$T" "вредоносное ПО: 10.0.0.89, критичность 5 — Обращение к C2-домену: update.bad-c2.example"
+assert_contains К13 "demo: C2-домен по HTTP Host" "$T" "вредоносное ПО: 10.0.0.90, критичность 5 — Обращение к C2-домену: update.bad-c2.example"
+assert_contains К13 "demo: DNS-туннель" "$T" "подозрительная активность: 10.0.0.77, критичность 3 — DNS-туннель: 20 имён"
+assert_exists К13 "demo: alerts.pcap создан" "$WORK/demo_attack/alerts.pcap"
+
 echo
 echo "== Итог по проверкам сенсора трафика =="
 FAILED=0

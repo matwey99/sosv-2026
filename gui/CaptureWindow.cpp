@@ -1,6 +1,7 @@
 #include "CaptureWindow.h"
 
 #include <QCloseEvent>
+#include <QColor>
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -62,11 +63,11 @@ CaptureWindow::CaptureWindow(const QString& iface, int seconds, QWidget* parent)
     setWindowTitle(QStringLiteral("Захват трафика — %1").arg(iface));
     resize(1060, 600);
 
-    table_ = new QTableWidget(0, 7, this);
+    table_ = new QTableWidget(0, 8, this);
     table_->setHorizontalHeaderLabels({ QStringLiteral("№"), QStringLiteral("Время"),
                                         QStringLiteral("Источник"), QStringLiteral("Назначение"),
                                         QStringLiteral("Протокол"), QStringLiteral("Длина"),
-                                        QStringLiteral("Информация") });
+                                        QStringLiteral("Правило"), QStringLiteral("Информация") });
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -74,7 +75,7 @@ CaptureWindow::CaptureWindow(const QString& iface, int seconds, QWidget* parent)
     table_->setShowGrid(false);
     table_->verticalHeader()->hide();
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table_->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Stretch);
+    table_->horizontalHeader()->setSectionResizeMode(7, QHeaderView::Stretch);
 
     status_ = new QLabel(this);
     stopBtn_ = new QPushButton(QStringLiteral("Остановить"), this);
@@ -112,7 +113,14 @@ void CaptureWindow::addPacket(const sensor::PacketRecord& rec) {
             rec.ipv4 ? QString::fromUtf8(rec.dstIp) : QStringLiteral("—")));
         table_->setItem(row, 4, new QTableWidgetItem(protocolName(rec)));
         table_->setItem(row, 5, new QTableWidgetItem(QString::number(rec.length)));
-        table_->setItem(row, 6, new QTableWidgetItem(packetInfo(rec)));
+        table_->setItem(row, 6, new QTableWidgetItem(
+            rec.rule[0] != '\0' ? QString::fromUtf8(rec.rule) : QStringLiteral("—")));
+        table_->setItem(row, 7, new QTableWidgetItem(packetInfo(rec)));
+        if (rec.alert) {
+            const QColor bg(255, 232, 204);
+            for (int c = 0; c < table_->columnCount(); ++c)
+                if (QTableWidgetItem* item = table_->item(row, c)) item->setBackground(bg);
+        }
         ++shown_;
         if (shown_ % 25 == 0) table_->scrollToBottom();
     } else {

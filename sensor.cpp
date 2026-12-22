@@ -3,9 +3,14 @@
 #include "core.h"
 #include "fileio.h"
 
+#include <algorithm>
 #include <arpa/inet.h>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -23,11 +28,89 @@ namespace sensor {
 
 namespace {
 
+std::string trim(const std::string& s) {
+    const std::size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    const std::size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+std::string lowerStr(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::vector<std::string> splitComma(const std::string& text) {
+    std::vector<std::string> out;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t comma = text.find(',', start);
+        const std::string part = trim(text.substr(start, comma == std::string::npos
+                                                          ? std::string::npos
+                                                          : comma - start));
+        if (!part.empty()) out.push_back(part);
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+bool parseIntValue(const std::string& s, int& out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    errno = 0;
+    const long v = std::strtol(s.c_str(), &end, 10);
+    if (errno != 0 || end == s.c_str() || *end != '\0' ||
+        v < static_cast<long>(INT_MIN) || v > static_cast<long>(INT_MAX))
+        return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+bool parseIntRange(const std::string& s, int minV, int maxV, int& out) {
+    int v = 0;
+    if (!parseIntValue(s, v) || v < minV || v > maxV) return false;
+    out = v;
+    return true;
+}
+
+std::string rulesLineError(int lineNo, const std::string& key) {
+    return "rules.ini, строка " + std::to_string(lineNo) + ": неверное значение " + key;
+}
+
+std::string stripTrailingDot(std::string s) {
+    while (!s.empty() && s.back() == '.') s.pop_back();
+    return s;
+}
+
+bool domainMatches(const std::string& host, const std::string& domain) {
+    const std::string h = stripTrailingDot(lowerStr(host));
+    const std::string d = stripTrailingDot(lowerStr(domain));
+    if (h.empty() || d.empty()) return false;
+    if (h == d) return true;
+    return h.size() > d.size() + 1 &&
+           h.compare(h.size() - d.size(), d.size(), d) == 0 &&
+           h[h.size() - d.size() - 1] == '.';
+}
+
+bool matchesAnyDomain(const std::string& host, const std::vector<std::string>& domains) {
+    for (const std::string& d : domains)
+        if (domainMatches(host, d)) return true;
+    return false;
+}
+
+std::string baseDomain(const std::string& name) {
+    const std::string h = stripTrailingDot(lowerStr(name));
+    const std::size_t last = h.rfind('.');
+    if (last == std::string::npos) return h;
+    const std::size_t prev = h.rfind('.', last - 1);
+    if (prev == std::string::npos) return h;
+    return h.substr(prev + 1);
+}
+
 #ifdef HAVE_SENSOR
 
 constexpr std::size_t kMaxObservations = 5000;
-
-const int kBrutePorts[] = { 21, 22, 23, 445, 3389 };
 
 struct Observation {
     double ts = 0.0;
@@ -36,6 +119,7 @@ struct Observation {
     unsigned flags = 0;
     int icmpType = 0;
     int icmpCode = 0;
+    std::string dnsName;
 };
 
 struct PacketInfo {
@@ -47,7 +131,70 @@ struct PacketInfo {
     unsigned tcpFlags = 0;
     int icmpType = 0;
     int icmpCode = 0;
+    const unsigned char* payload = nullptr;
+    std::size_t payloadLen = 0;
 };
+
+void put16le(std::vector<unsigned char>& out, uint16_t v) {
+    out.push_back(static_cast<unsigned char>(v & 0xFF));
+    out.push_back(static_cast<unsigned char>((v >> 8) & 0xFF));
+}
+
+void put32le(std::vector<unsigned char>& out, uint32_t v) {
+    out.push_back(static_cast<unsigned char>(v & 0xFF));
+    out.push_back(static_cast<unsigned char>((v >> 8) & 0xFF));
+    out.push_back(static_cast<unsigned char>((v >> 16) & 0xFF));
+    out.push_back(static_cast<unsigned char>((v >> 24) & 0xFF));
+}
+
+bool appendAlertFrame(const std::string& path, int dlt, double ts,
+                      const unsigned char* data, std::size_t len, int origLen,
+                      std::string& err) {
+    if (data == nullptr || len == 0) return true;
+    std::ifstream in(path, std::ios::binary);
+    bool exists = in.good();
+    std::streamoff fileSize = 0;
+    if (exists) {
+        in.seekg(0, std::ios::end);
+        fileSize = in.tellg();
+    }
+    std::ofstream f(path, std::ios::binary | std::ios::app);
+    if (!f) {
+        err = "не удалось открыть alerts.pcap для записи";
+        return false;
+    }
+    if (!exists || fileSize == 0) {
+        std::vector<unsigned char> hdr;
+        put32le(hdr, 0xA1B2C3D4U);
+        put16le(hdr, 2);
+        put16le(hdr, 4);
+        put32le(hdr, 0);
+        put32le(hdr, 0);
+        put32le(hdr, 65535);
+        put32le(hdr, static_cast<uint32_t>(dlt));
+        f.write(reinterpret_cast<const char*>(hdr.data()),
+                static_cast<std::streamsize>(hdr.size()));
+    }
+    uint32_t sec = static_cast<uint32_t>(ts);
+    uint32_t usec = static_cast<uint32_t>((ts - static_cast<double>(sec)) * 1000000.0 + 0.5);
+    if (usec >= 1000000U) {
+        ++sec;
+        usec -= 1000000U;
+    }
+    std::vector<unsigned char> rh;
+    put32le(rh, sec);
+    put32le(rh, usec);
+    put32le(rh, static_cast<uint32_t>(len));
+    put32le(rh, static_cast<uint32_t>(origLen > 0 ? origLen : static_cast<int>(len)));
+    f.write(reinterpret_cast<const char*>(rh.data()),
+            static_cast<std::streamsize>(rh.size()));
+    f.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(len));
+    if (!f) {
+        err = "ошибка записи alerts.pcap";
+        return false;
+    }
+    return true;
+}
 
 void copyDescription(char dst[128], const std::string& src) {
     const std::size_t limit = 127;
@@ -156,7 +303,6 @@ bool parseIpv4(const unsigned char* data, std::size_t len, std::size_t off,
     std::snprintf(p.dstIp, sizeof p.dstIp, "%u.%u.%u.%u", b[16], b[17], b[18], b[19]);
 
     const std::size_t l4 = off + ihl;
-
     const std::size_t end = (off + totalLen < len) ? off + totalLen : len;
     if (p.proto == 6) {
         if (l4 + 20 > end) return false;
@@ -164,11 +310,18 @@ bool parseIpv4(const unsigned char* data, std::size_t len, std::size_t off,
         p.srcPort = (static_cast<int>(t[0]) << 8) | t[1];
         p.dstPort = (static_cast<int>(t[2]) << 8) | t[3];
         p.tcpFlags = t[13];
+        const std::size_t thl = static_cast<std::size_t>((t[12] >> 4) & 0x0F) * 4;
+        if (thl >= 20 && l4 + thl <= end) {
+            p.payload = data + l4 + thl;
+            p.payloadLen = end - (l4 + thl);
+        }
     } else if (p.proto == 17) {
         if (l4 + 8 > end) return false;
         const unsigned char* u = data + l4;
         p.srcPort = (static_cast<int>(u[0]) << 8) | u[1];
         p.dstPort = (static_cast<int>(u[2]) << 8) | u[3];
+        p.payload = data + l4 + 8;
+        p.payloadLen = end - (l4 + 8);
     } else if (p.proto == 1) {
         if (l4 + 2 > end) return false;
         const unsigned char* ic = data + l4;
@@ -176,6 +329,128 @@ bool parseIpv4(const unsigned char* data, std::size_t len, std::size_t off,
         p.icmpCode = ic[1];
     }
     return true;
+}
+
+bool parseDnsQuestion(const unsigned char* msg, std::size_t len, std::string& name) {
+    name.clear();
+    if (msg == nullptr || len < 12) return false;
+    if ((msg[2] & 0x80U) != 0) return false;
+    const unsigned qd = (static_cast<unsigned>(msg[4]) << 8) | msg[5];
+    if (qd == 0) return false;
+    std::size_t pos = 12;
+    std::string result;
+    while (pos < len) {
+        const unsigned b = msg[pos];
+        if (b == 0) {
+            ++pos;
+            if (result.empty()) return false;
+            if (pos + 4 > len) return false;
+            name = lowerStr(result);
+            return true;
+        }
+        if ((b & 0xC0U) != 0) return false;
+        if (b > 63 || pos + 1 + b > len) return false;
+        if (!result.empty()) result.push_back('.');
+        result.append(reinterpret_cast<const char*>(msg + pos + 1), b);
+        pos += 1 + b;
+        if (result.size() > 255) return false;
+    }
+    return false;
+}
+
+bool extractTlsSni(const unsigned char* p, std::size_t len, std::string& sni) {
+    sni.clear();
+    if (p == nullptr || len < 9) return false;
+    if (p[0] != 0x16) return false;
+    const std::size_t recLen = (static_cast<std::size_t>(p[3]) << 8) | p[4];
+    if (5 + recLen > len) return false;
+    const std::size_t end = 5 + recLen;
+    if (end < 6 || p[5] != 0x01) return false;
+    const std::size_t hsLen = (static_cast<std::size_t>(p[6]) << 16) |
+                              (static_cast<std::size_t>(p[7]) << 8) | p[8];
+    if (9 + hsLen > end) return false;
+    const std::size_t hsEnd = 9 + hsLen;
+    std::size_t pos = 9;
+    if (pos + 2 + 32 > hsEnd) return false;
+    pos += 34;
+    if (pos + 1 > hsEnd) return false;
+    const std::size_t sid = p[pos++];
+    if (pos + sid > hsEnd) return false;
+    pos += sid;
+    if (pos + 2 > hsEnd) return false;
+    const std::size_t cs = (static_cast<std::size_t>(p[pos]) << 8) | p[pos + 1];
+    pos += 2;
+    if (pos + cs > hsEnd) return false;
+    pos += cs;
+    if (pos + 1 > hsEnd) return false;
+    const std::size_t cm = p[pos++];
+    if (pos + cm > hsEnd) return false;
+    pos += cm;
+    if (pos + 2 > hsEnd) return false;
+    const std::size_t extLen = (static_cast<std::size_t>(p[pos]) << 8) | p[pos + 1];
+    pos += 2;
+    if (pos + extLen > hsEnd) return false;
+    const std::size_t extEnd = pos + extLen;
+    while (pos + 4 <= extEnd) {
+        const unsigned type = (static_cast<unsigned>(p[pos]) << 8) | p[pos + 1];
+        const std::size_t l = (static_cast<std::size_t>(p[pos + 2]) << 8) | p[pos + 3];
+        pos += 4;
+        if (pos + l > extEnd) return false;
+        if (type == 0x0000U) {
+            if (l < 2) return false;
+            const std::size_t listLen = (static_cast<std::size_t>(p[pos]) << 8) | p[pos + 1];
+            std::size_t q = pos + 2;
+            const std::size_t qEnd = q + listLen;
+            if (qEnd > pos + l) return false;
+            while (q + 3 <= qEnd) {
+                const unsigned nt = p[q];
+                const std::size_t nl = (static_cast<std::size_t>(p[q + 1]) << 8) | p[q + 2];
+                q += 3;
+                if (q + nl > qEnd) return false;
+                if (nt == 0 && nl > 0) {
+                    sni.assign(reinterpret_cast<const char*>(p + q), nl);
+                    sni = stripTrailingDot(lowerStr(sni));
+                    return !sni.empty();
+                }
+                q += nl;
+            }
+        }
+        pos += l;
+    }
+    return false;
+}
+
+bool extractHttpHost(const unsigned char* p, std::size_t len, std::string& host) {
+    host.clear();
+    if (p == nullptr || len < 8) return false;
+    const std::size_t n = std::min<std::size_t>(len, 4096);
+    const std::string s(reinterpret_cast<const char*>(p), n);
+    if (s.compare(0, 4, "GET ") != 0 && s.compare(0, 5, "POST ") != 0 &&
+        s.compare(0, 5, "HEAD ") != 0 && s.compare(0, 4, "PUT ") != 0 &&
+        s.compare(0, 8, "CONNECT ") != 0)
+        return false;
+    std::size_t pos = 0;
+    while (pos < s.size()) {
+        const std::size_t eol = s.find("\r\n", pos);
+        if (eol == std::string::npos) break;
+        if (eol == pos) break;
+        const std::string line = s.substr(pos, eol - pos);
+        if (line.size() >= 5 && lowerStr(line.substr(0, 5)) == "host:") {
+            std::string value = trim(line.substr(5));
+            if (!value.empty() && value[0] != '[') {
+                const std::size_t colon = value.find(':');
+                if (colon != std::string::npos) value = value.substr(0, colon);
+            }
+            value = stripTrailingDot(lowerStr(value));
+            if (!value.empty()) {
+                host = value;
+                return true;
+            }
+            return false;
+        }
+        pos = eol + 2;
+    }
+    return false;
 }
 
 int countDistinctSynPorts(const std::deque<Observation>& q, double now, int windowSec) {
@@ -213,12 +488,26 @@ int countIcmpEcho(const std::deque<Observation>& q, double now, int windowSec) {
     return n;
 }
 
+int countUniqueDnsNames(const std::deque<Observation>& q, double now, int windowSec,
+                        const std::string& base) {
+    std::set<std::string> names;
+    const double from = now - windowSec;
+    for (auto it = q.rbegin(); it != q.rend(); ++it) {
+        if (it->ts < from) break;
+        if (it->proto == 17 && it->dstPort == 53 && !it->dnsName.empty() &&
+            baseDomain(it->dnsName) == base)
+            names.insert(it->dnsName);
+    }
+    return static_cast<int>(names.size());
+}
+
 class Analyzer {
 public:
-    Analyzer(const std::string& eventsPath, Summary& summary)
-        : eventsPath_(eventsPath), summary_(summary) {}
+    Analyzer(const std::string& eventsPath, Summary& summary, int dlt)
+        : eventsPath_(eventsPath), summary_(summary), dlt_(dlt) {}
 
     bool prepare(std::string& err) {
+        if (!loadRules("rules.ini", rules_, err)) return false;
         const long n = countEvents(eventsPath_.c_str());
         if (n == -2) {
             err = "файл " + eventsPath_ + " не соответствует формату записей";
@@ -235,10 +524,20 @@ public:
         return true;
     }
 
-    bool feed(const PacketInfo& p, double ts, std::string& err) {
+    bool feed(const PacketInfo& p, double ts, const unsigned char* raw,
+              std::size_t rawLen, int origLen, std::string& err, std::string& rule) {
+        rawData_ = raw;
+        rawLen_ = rawLen;
+        rawOrigLen_ = origLen;
+        frameHasAlert_ = false;
+        rule.clear();
+
         const std::string ip(p.srcIp);
         std::deque<Observation>& q = sources_[ip];
-        while (!q.empty() && q.front().ts < ts - 60.0) q.pop_front();
+        const int maxWindow = std::max({ 60, rules_.portScanWindowSec,
+            rules_.bruteWindowSec, rules_.synFloodWindowSec, rules_.icmpFloodWindowSec,
+            rules_.dnsTunnelWindowSec });
+        while (!q.empty() && q.front().ts < ts - maxWindow) q.pop_front();
         while (q.size() >= kMaxObservations) q.pop_front();
 
         Observation o;
@@ -248,6 +547,8 @@ public:
         o.flags = p.tcpFlags;
         o.icmpType = p.icmpType;
         o.icmpCode = p.icmpCode;
+        if (p.proto == 17 && p.dstPort == 53 && p.payload != nullptr && p.payloadLen > 0)
+            parseDnsQuestion(p.payload, p.payloadLen, o.dnsName);
         q.push_back(o);
 
         if (p.proto == 6) {
@@ -257,45 +558,74 @@ public:
                 const char* desc = (p.tcpFlags == 0x29U)
                     ? "TCP-пакет с флагами FIN+PSH+URG"
                     : "TCP-пакет с нулевыми флагами";
-                if (!emit(ip, 5, 2, desc, ts, err)) return false;
+                if (!emit(ip, 5, 2, desc, ts, "bad_tcp", err, rule)) return false;
             }
             if (syn && !ack) {
                 if (blacklist_.count(p.dstPort)) {
                     if (!emit(ip, 4, 4, "Обращение к C2-порту " +
-                              std::to_string(p.dstPort), ts, err)) return false;
+                              std::to_string(p.dstPort), ts, "c2_port", err, rule)) return false;
                 }
-                const int distinct = countDistinctSynPorts(q, ts, PORT_SCAN_WINDOW_SEC);
-                if (distinct >= PORT_SCAN_PORTS) {
+                const int distinct = countDistinctSynPorts(q, ts, rules_.portScanWindowSec);
+                if (distinct >= rules_.portScanPorts) {
                     if (!emit(ip, 1, 3, "SYN-сканирование: " +
-                              std::to_string(distinct) + " портов", ts, err)) return false;
+                              std::to_string(distinct) + " портов", ts, "port_scan", err, rule))
+                        return false;
                 }
-                for (int bp : kBrutePorts) {
+                for (int bp : rules_.brutePorts) {
                     if (p.dstPort != bp) continue;
-                    const int attempts = countSynToPort(q, ts, BRUTE_FORCE_WINDOW_SEC, bp);
-                    if (attempts >= BRUTE_FORCE_ATTEMPTS) {
+                    const int attempts = countSynToPort(q, ts, rules_.bruteWindowSec, bp);
+                    if (attempts >= rules_.bruteAttempts) {
                         if (!emit(ip, 2, 4, "Подбор пароля: " +
                                   std::to_string(attempts) + " попыток, порт " +
-                                  std::to_string(bp), ts, err)) return false;
+                                  std::to_string(bp), ts, "brute", err, rule)) return false;
                     }
                 }
-                const int flood = countSynToPort(q, ts, SYN_FLOOD_WINDOW_SEC, p.dstPort);
-                if (flood >= SYN_FLOOD_PACKETS) {
+                const int flood = countSynToPort(q, ts, rules_.synFloodWindowSec, p.dstPort);
+                if (flood >= rules_.synFloodPackets) {
                     if (!emit(ip, 3, 5, "SYN-флуд: " + std::to_string(flood) +
                               " пакетов, порт " + std::to_string(p.dstPort),
-                              ts, err)) return false;
+                              ts, "syn_flood", err, rule)) return false;
+                }
+            }
+            if (p.payload != nullptr && p.payloadLen > 0 &&
+                !rules_.c2Domains.empty()) {
+                std::string host;
+                if (p.dstPort == 443 && extractTlsSni(p.payload, p.payloadLen, host)) {
+                    if (matchesAnyDomain(host, rules_.c2Domains)) {
+                        if (!emit(ip, 4, 5, "Обращение к C2-домену: " + host,
+                                  ts, "c2_domain", err, rule)) return false;
+                    }
+                } else if (p.dstPort == 80 && extractHttpHost(p.payload, p.payloadLen, host)) {
+                    if (matchesAnyDomain(host, rules_.c2Domains)) {
+                        if (!emit(ip, 4, 5, "Обращение к C2-домену: " + host,
+                                  ts, "c2_domain", err, rule)) return false;
+                    }
                 }
             }
         } else if (p.proto == 17) {
             if (blacklist_.count(p.dstPort)) {
                 if (!emit(ip, 4, 4, "Обращение к C2-порту " +
-                          std::to_string(p.dstPort), ts, err)) return false;
+                          std::to_string(p.dstPort), ts, "c2_port", err, rule)) return false;
+            }
+            if (p.dstPort == 53 && !o.dnsName.empty()) {
+                if (!rules_.c2Domains.empty() &&
+                    matchesAnyDomain(o.dnsName, rules_.c2Domains)) {
+                    if (!emit(ip, 4, 5, "Обращение к C2-домену: " + o.dnsName,
+                              ts, "c2_domain", err, rule)) return false;
+                }
+                const std::string base = baseDomain(o.dnsName);
+                const int names = countUniqueDnsNames(q, ts, rules_.dnsTunnelWindowSec, base);
+                if (names >= rules_.dnsTunnelNames) {
+                    if (!emit(ip, 5, 3, "DNS-туннель: " + std::to_string(names) +
+                              " имён", ts, "dns_tunnel", err, rule)) return false;
+                }
             }
         } else if (p.proto == 1) {
             if (p.icmpType == 8 && p.icmpCode == 0) {
-                const int n = countIcmpEcho(q, ts, ICMP_FLOOD_WINDOW_SEC);
-                if (n >= ICMP_FLOOD_PACKETS) {
+                const int n = countIcmpEcho(q, ts, rules_.icmpFloodWindowSec);
+                if (n >= rules_.icmpFloodPackets) {
                     if (!emit(ip, 5, 2, "ICMP-флуд: " + std::to_string(n) +
-                              " пакетов", ts, err)) return false;
+                              " пакетов", ts, "icmp_flood", err, rule)) return false;
                 }
             }
         }
@@ -304,7 +634,7 @@ public:
 
 private:
     void loadBlacklist() {
-        blacklist_.insert({ 4444, 6667, 31337 });
+        for (int p : rules_.c2Ports) blacklist_.insert(p);
         std::ifstream f("blacklist.txt");
         if (!f) return;
         std::string line;
@@ -320,10 +650,18 @@ private:
     }
 
     bool emit(const std::string& ip, int type, int severity,
-              const std::string& desc, double ts, std::string& err) {
+              const std::string& desc, double ts, const std::string& ruleName,
+              std::string& err, std::string& rule) {
         const unsigned bit = 1U << (type - 1);
         auto it = emitted_.find(ip);
         if (it != emitted_.end() && (it->second & bit)) return true;
+
+        if (!frameHasAlert_) {
+            if (!appendAlertFrame("alerts.pcap", dlt_, ts, rawData_, rawLen_,
+                                  rawOrigLen_, err))
+                return false;
+            frameHasAlert_ = true;
+        }
 
         SecurityEvent ev {};
         ev.id = nextId_;
@@ -342,6 +680,7 @@ private:
         }
         ++nextId_;
         emitted_[ip] |= bit;
+        if (rule.empty()) rule = ruleName;
         summary_.generated.push_back(ev);
         summary_.events = static_cast<long>(summary_.generated.size());
         ++summary_.appended;
@@ -350,10 +689,16 @@ private:
 
     std::string eventsPath_;
     Summary& summary_;
+    int dlt_ = 0;
+    Rules rules_;
     int nextId_ = 1;
     std::map<std::string, std::deque<Observation>> sources_;
     std::map<std::string, unsigned> emitted_;
     std::set<int> blacklist_;
+    const unsigned char* rawData_ = nullptr;
+    std::size_t rawLen_ = 0;
+    int rawOrigLen_ = 0;
+    bool frameHasAlert_ = false;
 };
 
 bool processFrame(int dlt, const unsigned char* data, std::size_t len, double ts,
@@ -381,10 +726,17 @@ bool processFrame(int dlt, const unsigned char* data, std::size_t len, double ts
         if (p.proto == 6) ++out.tcp;
         else if (p.proto == 17) ++out.udp;
         else if (p.proto == 1) ++out.icmp;
+        bool ok = true;
+        if (p.proto == 6 || p.proto == 17 || p.proto == 1) {
+            std::string rule;
+            ok = analyzer.feed(p, ts, data, len, frameLen, err, rule);
+            if (!rule.empty()) {
+                rec.alert = true;
+                std::strncpy(rec.rule, rule.c_str(), sizeof(rec.rule) - 1);
+            }
+        }
         if (onPacket) onPacket(rec);
-        if (p.proto == 6 || p.proto == 17 || p.proto == 1)
-            return analyzer.feed(p, ts, err);
-        return true;
+        return ok;
     }
     if (onPacket) onPacket(rec);
     return true;
@@ -440,6 +792,129 @@ bool applyIpFilter(pcap_t* handle, std::string& err) {
 
 }
 
+Rules defaultRules() {
+    return Rules();
+}
+
+bool parsePortList(const std::string& text, std::vector<int>& out, std::string& err) {
+    out.clear();
+    err.clear();
+    std::set<int> seen;
+    for (const std::string& token : splitComma(text)) {
+        int port = 0;
+        if (!parseIntRange(token, 1, 65535, port)) {
+            err = "неверный номер порта: " + token;
+            return false;
+        }
+        if (seen.insert(port).second) out.push_back(port);
+    }
+    return true;
+}
+
+bool parseDomainList(const std::string& text, std::vector<std::string>& out) {
+    out.clear();
+    for (std::string token : splitComma(text)) {
+        token = stripTrailingDot(lowerStr(token));
+        if (token.empty()) continue;
+        if (token.size() > 253) return false;
+        for (char c : token) {
+            const unsigned char uc = static_cast<unsigned char>(c);
+            if (!(std::isalnum(uc) || c == '-' || c == '.' || c == '_')) return false;
+        }
+        out.push_back(token);
+    }
+    return true;
+}
+
+std::string formatPortList(const std::vector<int>& ports) {
+    std::string out;
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+        if (i) out += ",";
+        out += std::to_string(ports[i]);
+    }
+    return out;
+}
+
+std::string formatDomainList(const std::vector<std::string>& domains) {
+    std::string out;
+    for (std::size_t i = 0; i < domains.size(); ++i) {
+        if (i) out += ",";
+        out += domains[i];
+    }
+    return out;
+}
+
+bool loadRules(const std::string& path, Rules& out, std::string& err) {
+    out = Rules();
+    err.clear();
+    std::ifstream f(path);
+    if (!f) return true;
+    std::string line;
+    int lineNo = 0;
+    while (std::getline(f, line)) {
+        ++lineNo;
+        const std::string t = trim(line);
+        if (t.empty() || t[0] == '#') continue;
+        const std::size_t eq = t.find('=');
+        if (eq == std::string::npos) {
+            err = "rules.ini, строка " + std::to_string(lineNo) + ": ожидается ключ=значение";
+            return false;
+        }
+        const std::string key = trim(t.substr(0, eq));
+        const std::string val = trim(t.substr(eq + 1));
+        bool ok = true;
+        if (key == "port_scan_ports") ok = parseIntRange(val, 1, 100000, out.portScanPorts);
+        else if (key == "port_scan_window") ok = parseIntRange(val, 1, 86400, out.portScanWindowSec);
+        else if (key == "brute_ports") ok = parsePortList(val, out.brutePorts, err);
+        else if (key == "brute_attempts") ok = parseIntRange(val, 1, 100000, out.bruteAttempts);
+        else if (key == "brute_window") ok = parseIntRange(val, 1, 86400, out.bruteWindowSec);
+        else if (key == "syn_flood_packets") ok = parseIntRange(val, 1, 1000000, out.synFloodPackets);
+        else if (key == "syn_flood_window") ok = parseIntRange(val, 1, 86400, out.synFloodWindowSec);
+        else if (key == "icmp_flood_packets") ok = parseIntRange(val, 1, 1000000, out.icmpFloodPackets);
+        else if (key == "icmp_flood_window") ok = parseIntRange(val, 1, 86400, out.icmpFloodWindowSec);
+        else if (key == "c2_ports") ok = parsePortList(val, out.c2Ports, err);
+        else if (key == "c2_domains") ok = parseDomainList(val, out.c2Domains);
+        else if (key == "dns_tunnel_names") ok = parseIntRange(val, 1, 100000, out.dnsTunnelNames);
+        else if (key == "dns_tunnel_window") ok = parseIntRange(val, 1, 86400, out.dnsTunnelWindowSec);
+        else {
+            err = "rules.ini, строка " + std::to_string(lineNo) + ": неизвестный параметр " + key;
+            return false;
+        }
+        if (!ok) {
+            if (err.empty()) err = rulesLineError(lineNo, key);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool saveRules(const std::string& path, const Rules& rules, std::string& err) {
+    err.clear();
+    std::ofstream f(path, std::ios::out | std::ios::trunc);
+    if (!f) {
+        err = "не удалось открыть rules.ini для записи";
+        return false;
+    }
+    f << "port_scan_ports=" << rules.portScanPorts << "\n"
+      << "port_scan_window=" << rules.portScanWindowSec << "\n"
+      << "brute_ports=" << formatPortList(rules.brutePorts) << "\n"
+      << "brute_attempts=" << rules.bruteAttempts << "\n"
+      << "brute_window=" << rules.bruteWindowSec << "\n"
+      << "syn_flood_packets=" << rules.synFloodPackets << "\n"
+      << "syn_flood_window=" << rules.synFloodWindowSec << "\n"
+      << "icmp_flood_packets=" << rules.icmpFloodPackets << "\n"
+      << "icmp_flood_window=" << rules.icmpFloodWindowSec << "\n"
+      << "c2_ports=" << formatPortList(rules.c2Ports) << "\n"
+      << "c2_domains=" << formatDomainList(rules.c2Domains) << "\n"
+      << "dns_tunnel_names=" << rules.dnsTunnelNames << "\n"
+      << "dns_tunnel_window=" << rules.dnsTunnelWindowSec << "\n";
+    if (!f) {
+        err = "ошибка записи rules.ini";
+        return false;
+    }
+    return true;
+}
+
 bool isAvailable() {
 #ifdef HAVE_SENSOR
     return true;
@@ -469,7 +944,7 @@ bool importPcap(const std::string& pcapPath, const std::string& eventsPath,
         pcap_close(handle);
         return false;
     }
-    Analyzer analyzer(eventsPath, out);
+    Analyzer analyzer(eventsPath, out, dlt);
     if (!analyzer.prepare(err)) {
         pcap_close(handle);
         return false;
@@ -535,13 +1010,13 @@ bool captureLive(const std::string& iface, int seconds, const std::string& event
         pcap_close(handle);
         return false;
     }
-    Analyzer analyzer(eventsPath, out);
+    Analyzer analyzer(eventsPath, out, dlt);
     if (!analyzer.prepare(err)) {
         pcap_close(handle);
         return false;
     }
-    const bool ok = runLoop(handle, dlt, true, seconds, keepRunning, analyzer, out, err,
-                            onPacket);
+    const bool ok = runLoop(handle, dlt, true, seconds, keepRunning, analyzer, out,
+                            err, onPacket);
     pcap_close(handle);
     return ok;
 #else
