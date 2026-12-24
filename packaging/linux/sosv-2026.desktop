@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=СОСВ-2026
+Comment=Система обнаружения сетевых вторжений и автоматизированного реагирования на угрозы
+Exec=ids_gui
+Icon=sosv-2026
+Terminal=false
+Categories=Network;Security;
+StartupNotify=true

@@ -43,6 +43,25 @@ cmake --build build -j
 При первом запуске создаётся учётная запись. Для live-захвата на macOS нужна группа
 `access_bpf` (или запуск через `sudo`), на Linux — права root или `CAP_NET_RAW`.
 
+## Готовые сборки
+
+Последний релиз: <https://github.com/matwey99/sosv-2026/releases/latest>
+
+- macOS ARM64: `SOSV-2026-macOS-arm64.dmg` (Qt внутри, установка перетаскиванием в «Программы»);
+- Linux x86_64: `SOSV-2026-linux-x86_64.AppImage` (и `SOSV-2026-linux-x86_64.tar.gz` с `AppRun` без FUSE);
+- QR на страницу загрузок: `assets/qr_release.png`, `assets/qr_release.svg`.
+
+Инструкции по запуску и демо лежат внутри архивов (`README_RUN.txt`).
+
+## Docker
+
+```sh
+docker build -t sosv-2026 .
+docker run --rm -it sosv-2026
+```
+
+`Dockerfile` многоэтапный: на этапе сборки ставятся Qt 6/libpcap, собираются `ids`, `ids_gui`, `make_pcap` и прогоняется `make test`; в runtime-образ попадают только бинарники, библиотеки запуска и демо-файлы. Для GUI в контейнере нужен X11-сервер (например, `-e DISPLAY=host.docker.internal:0` на macOS или `--net=host -e DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix` на Linux).
+
 ## Сенсор трафика
 
 Пороговые значения и списки задаются в `rules.ini` рабочего каталога (файл создаётся
@@ -79,7 +98,7 @@ make test
 
 - `tests/test_sha256` — SHA-256 по контрольным векторам FIPS 180-4;
 - `tests/run_checks.sh` — проверки К01–К12 (34 утверждения);
-- `tests/run_sensor_tests.sh` — проверки сенсора К13 (34 утверждения), PCAP-файлы строит `tests/make_pcap.py` (включая `demo_attack.pcap`).
+- `tests/run_sensor_tests.sh` — проверки сенсора К13 (34 утверждения), PCAP-файлы строит C++-генератор `tests/make_pcap` (`tests/make_pcap.cpp`, включая `demo_attack.pcap`).
 
 GUI-тест:
 
@@ -110,8 +129,11 @@ GUI-тест:
 | `sensor.h/.cpp` | libpcap, разбор пакетов, детекторы |
 | `util.h/.cpp` | ввод с проверкой |
 | `gui/` | графическая версия (Qt 6 Widgets), включая `RulesDialog` |
-| `assets/icon.png`, `resources.qrc` | иконка приложения |
+| `assets/icon.png`, `assets/icon.icns`, `resources.qrc` | иконка приложения |
+| `assets/qr_release.png`, `assets/qr_release.svg` | QR на страницу релизов |
+| `Dockerfile`, `.dockerignore` | контейнеризованная сборка/тесты |
+| `packaging/` | desktop-файл и инструкции для релизных сборок macOS/Linux |
 | `rules.ini` | настройки правил сенсора (рабочий файл, в git не входит; образец — `demo/rules.ini`) |
-| `tests/` | тесты SHA-256, К01–К13, GUI-тест |
+| `tests/` | тесты SHA-256, К01–К13, GUI-тест, C++-генератор PCAP `tests/make_pcap.cpp` |
 | `demo/` | контрольный набор, `rules.ini` и `demo.sh` |
 | `Makefile`, `CMakeLists.txt` | сборка |

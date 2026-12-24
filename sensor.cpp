@@ -715,8 +715,8 @@ bool processFrame(int dlt, const unsigned char* data, std::size_t len, double ts
         parseIpv4(data, len, off, p)) {
         ++out.ipv4;
         rec.ipv4 = true;
-        std::strncpy(rec.srcIp, p.srcIp, sizeof(rec.srcIp) - 1);
-        std::strncpy(rec.dstIp, p.dstIp, sizeof(rec.dstIp) - 1);
+        std::memcpy(rec.srcIp, p.srcIp, sizeof rec.srcIp);
+        std::memcpy(rec.dstIp, p.dstIp, sizeof rec.dstIp);
         rec.protocol = p.proto;
         rec.srcPort = p.srcPort;
         rec.dstPort = p.dstPort;

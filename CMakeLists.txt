@@ -18,6 +18,8 @@ endif()
 set(CORE_SRC auth.cpp core.cpp fileio.cpp record.cpp sensor.cpp util.cpp)
 find_library(PCAP_LIBRARY pcap)
 
+add_executable(make_pcap tests/make_pcap.cpp)
+
 add_executable(ids main.cpp ops.cpp ${CORE_SRC})
 target_include_directories(ids PRIVATE ${CMAKE_SOURCE_DIR})
 if(PCAP_LIBRARY)
@@ -27,16 +29,39 @@ endif()
 
 find_package(Qt6 COMPONENTS Widgets QUIET)
 if(Qt6_FOUND)
-    add_executable(ids_gui
-        gui/main.cpp
+    set(GUI_COMMON_SRC
         gui/LoginDialog.cpp
         gui/MainWindow.cpp
         gui/CaptureWindow.cpp
         gui/EventDialog.cpp
         gui/EventModel.cpp
-        gui/RulesDialog.cpp
-        resources.qrc
-        ${CORE_SRC})
+        gui/RulesDialog.cpp)
+    set(GUI_SRC gui/main.cpp ${GUI_COMMON_SRC})
+    if(APPLE)
+        option(BUILD_MACOS_BUNDLE "Build macOS .app bundle" OFF)
+    endif()
+    if(APPLE AND BUILD_MACOS_BUNDLE)
+        add_executable(ids_gui MACOSX_BUNDLE
+            ${GUI_SRC}
+            resources.qrc
+            assets/icon.icns
+            ${CORE_SRC})
+        set_source_files_properties(assets/icon.icns PROPERTIES
+            MACOSX_PACKAGE_LOCATION "Resources")
+        set_target_properties(ids_gui PROPERTIES
+            OUTPUT_NAME "SOSV-2026"
+            MACOSX_BUNDLE_BUNDLE_NAME "СОСВ-2026"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "ru.nstu.sosv2026"
+            MACOSX_BUNDLE_BUNDLE_VERSION "1.0"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"
+            MACOSX_BUNDLE_ICON_FILE "icon.icns"
+            MACOSX_BUNDLE_COPYRIGHT "Учебный проект НГТУ, 2026")
+    else()
+        add_executable(ids_gui
+            ${GUI_SRC}
+            resources.qrc
+            ${CORE_SRC})
+    endif()
     target_include_directories(ids_gui PRIVATE ${CMAKE_SOURCE_DIR})
     target_link_libraries(ids_gui PRIVATE Qt6::Widgets)
     if(PCAP_LIBRARY)
@@ -46,12 +71,7 @@ if(Qt6_FOUND)
 
     add_executable(gui_smoke
         tests/gui_smoke.cpp
-        gui/LoginDialog.cpp
-        gui/MainWindow.cpp
-        gui/CaptureWindow.cpp
-        gui/EventDialog.cpp
-        gui/EventModel.cpp
-        gui/RulesDialog.cpp
+        ${GUI_COMMON_SRC}
         resources.qrc
         ${CORE_SRC})
     target_include_directories(gui_smoke PRIVATE ${CMAKE_SOURCE_DIR})

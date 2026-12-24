@@ -3,6 +3,7 @@ ids
 ids_gui
 *.o
 tests/test_sha256
+tests/make_pcap
 events.bin
 critical.bin
 auth.txt
@@ -10,6 +11,9 @@ auth_backup.txt
 events_backup.bin
 *.bin
 *.tmp
+*.dmg
+*.AppImage
+*.tar.gz
 alerts.pcap
 /rules.ini
 blacklist.txt
@@ -18,5 +22,3 @@ PROGRESS.md
 *.pdf
 *.docx
 .DS_Store
-__pycache__/
-*.pyc

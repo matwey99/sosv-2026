@@ -41,7 +41,7 @@ assert_exists() {
 }
 
 PCAPS="$WORK/pcaps"
-python3 "$ROOT/tests/make_pcap.py" "$PCAPS"
+"$ROOT/tests/make_pcap" "$PCAPS"
 
 mkdir -p "$WORK/auth"
 printf 'operator\nIds2026!\nIds2026!\noperator\nIds2026!\n0\n' > "$WORK/auth/input.txt"

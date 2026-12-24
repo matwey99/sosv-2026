@@ -6,13 +6,13 @@ ROOT="$(dirname "$SCRIPT_DIR")"
 BIN="$ROOT/build/ids"
 GUI="$ROOT/build/ids_gui"
 
-if [ ! -x "$BIN" ] || [ ! -x "$GUI" ]; then
-    echo "Сначала соберите проект: cmake -S . -B build && cmake --build build -j"
+if [ ! -x "$BIN" ] || [ ! -x "$GUI" ] || [ ! -x "$ROOT/tests/make_pcap" ]; then
+    echo "Сначала соберите проект: cmake -S . -B build && cmake --build build -j && make"
     exit 1
 fi
 
 DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sosv-demo.XXXXXX")"
-python3 "$ROOT/tests/make_pcap.py" "$DEMO_DIR/pcaps"
+"$ROOT/tests/make_pcap" "$DEMO_DIR/pcaps"
 cp "$ROOT/demo/rules.ini" "$DEMO_DIR/rules.ini"
 PCAP="$DEMO_DIR/pcaps/demo_attack.pcap"
 
