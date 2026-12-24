@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>СОСВ-2026 — скачать программу для Linux</title>
+<style>
+  :root { --green:#034910; --green-dark:#02350c; --text:#191919; --bg:#f6f8f6; --line:#d7e1d9; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; color:var(--text); background:var(--bg); line-height:1.45; }
+  header { background:var(--green); color:#fff; padding:26px 16px 24px; text-align:center; }
+  header h1 { margin:0; font-size:32px; letter-spacing:.5px; }
+  header p { margin:7px auto 0; max-width:640px; font-size:15px; opacity:.93; }
+  main { max-width:680px; margin:0 auto; padding:24px 16px 12px; }
+  h2 { font-size:19px; color:var(--green); margin:26px 0 10px; }
+  .lead { font-size:16px; margin:0 0 18px; }
+  a.btn { display:block; text-decoration:none; text-align:center; background:var(--green); color:#fff; font-weight:700; font-size:17px; padding:15px 14px; border-radius:10px; margin:12px 0; transition:background .15s ease; }
+  a.btn:hover { background:var(--green-dark); }
+  a.btn small { display:block; font-weight:400; font-size:12.5px; opacity:.9; margin-top:4px; }
+  a.btn.secondary { background:#fff; color:var(--green); border:2px solid var(--green); }
+  a.btn.secondary:hover { background:#edf5ef; }
+  .note { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-top:14px; font-size:14px; }
+  .note b { color:var(--green); }
+  .note ul { margin:8px 0 0; padding-left:19px; }
+  .note li { margin:4px 0; }
+  code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  code { background:#edf3ee; padding:1px 5px; border-radius:4px; font-size:13px; }
+  pre { background:#0e1f12; color:#eaf4ec; padding:11px 13px; border-radius:8px; overflow-x:auto; font-size:13px; margin:8px 0 0; }
+  .chips { margin:8px 0 0; display:flex; flex-wrap:wrap; gap:6px; }
+  .chips span { background:#edf5ef; color:var(--green); border-radius:999px; padding:3px 10px; font-size:12.5px; }
+  footer { text-align:center; font-size:12px; color:#667067; padding:14px 16px 24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>СОСВ-2026</h1>
+  <p>Система обнаружения сетевых вторжений и автоматизированного реагирования на угрозы</p>
+</header>
+<main>
+  <p class="lead">Сборка для Linux x86_64. Qt и все нужные библиотеки уже внутри — устанавливать зависимости не требуется.</p>
+
+  <a class="btn" href="https://github.com/matwey99/sosv-2026/releases/latest/download/SOSV-2026-linux-x86_64.AppImage">Скачать для Linux x86_64<small>AppImage · один файл · chmod +x и запуск</small></a>
+  <a class="btn" href="https://github.com/matwey99/sosv-2026/releases/latest/download/SOSV-2026-linux-x86_64.tar.gz">Скачать архив с демо (tar.gz)<small>AppRun · готовые demo_attack.pcap, rules.ini и скрипты показа</small></a>
+  <a class="btn secondary" href="https://github.com/matwey99/sosv-2026/releases/latest/download/SOSV-2026-demo.zip">Только демо-файлы (ZIP)<small>PCAP + правила + инструкция · если уже скачан AppImage</small></a>
+
+  <h2>Как запустить</h2>
+  <div class="note">
+    <b>AppImage:</b>
+    <pre>chmod +x SOSV-2026-linux-x86_64.AppImage
+./SOSV-2026-linux-x86_64.AppImage</pre>
+    Если системе не хватает FUSE, запустите
+    <code>./SOSV-2026-linux-x86_64.AppImage --appimage-extract-and-run</code>
+    или используйте архив <code>tar.gz</code>.
+    <pre>tar -xzf SOSV-2026-linux-x86_64.tar.gz
+./SOSV-2026/AppRun</pre>
+    <ul>
+      <li>При первом запуске создайте логин и пароль (по ТЗ — 3 попытки входа).</li>
+      <li>Рабочий каталог <code>~/Documents/SOSV-2026</code> создаётся автоматически.</li>
+      <li>Нужен Linux x86_64 с glibc 2.35+ (Ubuntu 22.04+, Debian 12+, Fedora 36+).</li>
+    </ul>
+  </div>
+
+  <h2>Как показать работу программы</h2>
+  <div class="note">
+    <b>В архиве tar.gz уже всё есть.</b> Автоматический показ в консоли:
+    <pre>./SOSV-2026/Показать_демо_консоль.sh</pre>
+    Скрипт импортирует <code>demo_attack.pcap</code> и печатает
+    <b>PCAP обработан. Пакетов: 205. Событий: 9</b>, список событий и созданные
+    <code>events.bin</code>, <code>alerts.pcap</code>.
+    <div class="chips">
+      <span>C2-порт 4444</span><span>3 × C2-домен</span><span>SYN-сканирование</span>
+      <span>подбор пароля</span><span>SYN-флуд</span><span>DNS-туннель</span><span>ICMP-флуд</span>
+    </div>
+    <p style="margin:12px 0 0"><b>Графический интерфейс:</b></p>
+    <pre>./SOSV-2026/Запустить_демо_GUI.sh</pre>
+    Скрипт скопирует <code>demo_attack.pcap</code> и <code>rules.ini</code> в
+    <code>~/Documents/SOSV-2026</code> и откроет программу. В окне выберите
+    «Журнал → Импорт PCAP…» → <code>demo_attack.pcap</code> — появится 9 событий.
+    Затем можно показать «Сенсор → Открыть alerts.pcap в Wireshark»,
+    «Сервис → Экспорт правил блокировки…», «Журнал → Экспорт CSV…» и
+    «Сервис → Сводка по журналу».
+    <p style="margin:12px 0 0">Если скачан только AppImage, возьмите архив с демо-файлами: распакуйте
+    <code>rules.ini</code> и <code>demo_attack.pcap</code> в <code>~/Documents/SOSV-2026</code>
+    и импортируйте PCAP через меню.</p>
+  </div>
+</main>
+<footer>Учебный проект НГТУ, кафедра «Защита информации», 2026 · СОСВ-2026, версия 1.0</footer>
+</body>
+</html>
