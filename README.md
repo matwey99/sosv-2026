@@ -45,11 +45,12 @@ cmake --build build -j
 
 ## Готовые сборки
 
-Последний релиз: <https://github.com/matwey99/sosv-2026/releases/latest>
+Страница загрузки: <https://matwey99.github.io/sosv-2026/> (только готовые сборки программ, без исходников).
 
-- macOS ARM64: `SOSV-2026-macOS-arm64.dmg` (Qt внутри, установка перетаскиванием в «Программы»);
-- Linux x86_64: `SOSV-2026-linux-x86_64.AppImage` (и `SOSV-2026-linux-x86_64.tar.gz` с `AppRun` без FUSE);
-- QR на страницу загрузок: `assets/qr_release.png`, `assets/qr_release.svg`.
+- Linux x86_64: `SOSV-2026-linux-x86_64.AppImage` (один файл, Qt внутри);
+- Linux x86_64: `SOSV-2026-linux-x86_64.tar.gz` (запуск через `AppRun` без FUSE; внутри `demo_attack.pcap`, `rules.ini` и скрипты показа демо);
+- демо-файлы отдельно: `SOSV-2026-demo.zip` (PCAP, правила и инструкция);
+- QR на страницу загрузки: `assets/qr_release.png`, `assets/qr_release.svg`.
 
 Инструкции по запуску и демо лежат внутри архивов (`README_RUN.txt`).
 
@@ -130,7 +131,7 @@ GUI-тест:
 | `util.h/.cpp` | ввод с проверкой |
 | `gui/` | графическая версия (Qt 6 Widgets), включая `RulesDialog` |
 | `assets/icon.png`, `assets/icon.icns`, `resources.qrc` | иконка приложения |
-| `assets/qr_release.png`, `assets/qr_release.svg` | QR на страницу релизов |
+| `assets/qr_release.png`, `assets/qr_release.svg` | QR на страницу загрузки |
 | `Dockerfile`, `.dockerignore` | контейнеризованная сборка/тесты |
 | `packaging/` | desktop-файл и инструкции для релизных сборок macOS/Linux |
 | `rules.ini` | настройки правил сенсора (рабочий файл, в git не входит; образец — `demo/rules.ini`) |

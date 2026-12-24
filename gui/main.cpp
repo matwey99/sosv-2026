@@ -11,7 +11,8 @@ static void prepareWorkingDirectory() {
 #ifdef Q_OS_MACOS
     portable = QCoreApplication::applicationDirPath().contains(QStringLiteral(".app/Contents/MacOS"));
 #elif defined(Q_OS_LINUX)
-    portable = qEnvironmentVariableIsSet("APPIMAGE");
+    portable = qEnvironmentVariableIsSet("APPIMAGE") ||
+               QCoreApplication::applicationDirPath().endsWith(QStringLiteral("/usr/bin"));
 #endif
     if (!portable) return;
     QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
